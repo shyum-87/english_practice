@@ -121,7 +121,7 @@ input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
 <details id="setbox"><summary>설정</summary>
  <label for="gap">섀도잉 문장 간격: <span id="gapv"></span>초</label><input type="range" id="gap" min="2" max="8" step="0.5">
  <label for="rate">말하기 속도: <span id="ratev"></span></label><input type="range" id="rate" min="0.7" max="1.2" step="0.05">
- <label for="voice">목소리</label><select id="voice"><option value="">기본</option><option>airy</option><option>buttery</option><option>glassy</option><option>rounded</option></select>
+ <div id="voicebox" class="hide"><label for="voice">목소리</label><select id="voice"><option value="">휴대폰 미국식 음성 (기본)</option><option value="airy">Claude 음성 airy (발음이 다를 수 있음)</option><option value="buttery">Claude 음성 buttery</option><option value="glassy">Claude 음성 glassy</option><option value="rounded">Claude 음성 rounded</option></select></div>
 </details>
 </div>
 
@@ -135,7 +135,7 @@ const fmt=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%6
 const KIND={intro:'자기소개',describe:'묘사',habit:'습관',compare:'비교',experience:'경험','rp-ask':'롤플레이 · 질문하기','rp-solve':'롤플레이 · 문제 해결','rp-exp':'롤플레이 · 관련 경험'};
 let D=null,tts=null,dict=null,sample=null,keep=false;
 const store={get(k,d){try{const v=localStorage.getItem('opic.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('opic.'+k,JSON.stringify(v))}catch(e){}}};
-const S={gap:store.get('gap',4),rate:store.get('rate',0.9),voice:store.get('voice','')};
+const S={gap:store.get('gap',4),rate:store.get('rate',0.9),voice:store.get('voice2','')};
 
 // D-day (local date)
 {const t=new Date(),a=new Date(t.getFullYear(),t.getMonth(),t.getDate()),e=new Date(2026,11,19);const n=Math.round((e-a)/864e5);$('#dday').textContent=n>0?'시험 D-'+n:n===0?'시험 당일':'시험 끝';}
@@ -146,42 +146,52 @@ gap.value=S.gap;rate.value=S.rate;voice.value=S.voice;
 const showSet=()=>{$('#gapv').textContent=S.gap;$('#ratev').textContent=Number(S.rate).toFixed(2)};showSet();
 gap.oninput=()=>{S.gap=+gap.value;store.set('gap',S.gap);showSet()};
 rate.oninput=()=>{S.rate=+rate.value;store.set('rate',S.rate);showSet()};
-voice.onchange=()=>{S.voice=voice.value;store.set('voice',S.voice)};
+voice.onchange=()=>{hush();S.voice=voice.value;store.set('voice2',S.voice)};
 
 // speech out
-let stopFlag=0;
 const snd=m=>{$('#snd').textContent=m};
-function synth(text){
+let tok=0,synthBad=false,ttsBad=false,voices=[];
+const loadV=()=>{try{voices=speechSynthesis.getVoices()||[]}catch(e){}};
+if(window.speechSynthesis){loadV();try{speechSynthesis.addEventListener('voiceschanged',loadV)}catch(e){}}
+function usVoice(){if(!voices.length)loadV();const us=voices.filter(v=>/^en[-_]US/i.test(v.lang));return us.find(v=>/google us english/i.test(v.name))||us.find(v=>v.localService)||us[0]||null}
+function synth(text,my){
   const ss=window.speechSynthesis;if(!ss||!window.SpeechSynthesisUtterance)return Promise.reject({code:'no_synth'});
   return new Promise((res,rej)=>{
-    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.rate=S.rate;
-    const v=(ss.getVoices()||[]).filter(x=>/^en[-_]/i.test(x.lang));const pv=v.find(x=>/en[-_]US/i.test(x.lang))||v[0];if(pv)u.voice=pv;
-    let started=false;const to=setTimeout(()=>{if(!started){try{ss.cancel()}catch(e){}rej({code:'synth_silent'})}},4000);
-    u.onstart=()=>{started=true};u.onend=()=>{clearTimeout(to);res()};u.onerror=e=>{clearTimeout(to);(started?res:rej)({code:'synth_'+(e.error||'error')})};
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.rate=S.rate;const v=usVoice();if(v)u.voice=v;
+    let started=false,done=false;const fin=(f,x)=>{if(done)return;done=true;clearTimeout(t1);clearTimeout(t2);f(x)};
+    const t1=setTimeout(()=>{if(!started&&!ss.speaking)fin(rej,{code:'synth_silent'})},4000);
+    const t2=setTimeout(()=>fin(res),6000+text.length*150/S.rate);
+    u.onstart=()=>{started=true};u.onend=()=>fin(res);
+    u.onerror=e=>{(started||my!==tok||e.error==='interrupted'||e.error==='canceled')?fin(res):fin(rej,{code:'synth_'+(e.error||'error')})};
     if(ss.speaking||ss.pending)ss.cancel();ss.speak(u);
   });
 }
-async function say(text){
-  let err='';
-  if(tts){const o={language:'en',rate:S.rate};if(S.voice)o.voice=S.voice;
-    try{await tts.speak(text,o);snd('');return true}catch(e){err=(e&&e.code)||'error';
-      if(err==='busy'){await stopDict();try{await tts.speak(text,o);snd('');return true}catch(e2){err=(e2&&e2.code)||'error'}}
-      if(err==='viewer_stopped'||err==='stopped')return true;
-      if(err==='not_granted')tts=null;}}
-  try{await synth(text);snd('');return true}catch(e){err+=(err?' / ':'')+((e&&e.code)||'error')}
-  snd('소리가 나지 않았어요 ('+err+'). 휴대폰 미디어 볼륨을 올리고, 링크를 크롬에서 열었는지 확인한 뒤 다시 눌러 주세요. 그동안은 화면의 글자로 연습하세요.');
+// one sentence, one engine at a time; a newer request (tok changed) silences this one with no fallback
+async function speakRaw(text,my){
+  const order=(S.voice&&tts)?['tts','synth']:['synth','tts'];let err='';
+  for(const eng of order){
+    if(my!==tok)return true;
+    if(eng==='synth'){if(synthBad)continue;try{await synth(text,my);return true}catch(e){if(my!==tok)return true;err+=(err?' / ':'')+((e&&e.code)||'error');synthBad=true}}
+    else{if(!tts||ttsBad)continue;const o={language:'en-US',rate:S.rate};if(S.voice)o.voice=S.voice;
+      try{await tts.speak(text,o);return true}catch(e){if(my!==tok)return true;let c=(e&&e.code)||'error';
+        if(c==='busy'){await stopDict();if(my!==tok)return true;try{await tts.speak(text,o);return true}catch(e2){if(my!==tok)return true;c=(e2&&e2.code)||'error'}}
+        err+=(err?' / ':'')+c;if(c==='not_granted')ttsBad=true}}
+  }
+  if(my!==tok)return true;
+  snd('소리가 나지 않았어요 ('+(err||'no_engine')+'). 휴대폰 미디어 볼륨을 올리고, 링크를 크롬에서 열었는지 확인한 뒤 다시 눌러 주세요. 그동안은 화면의 글자로 연습하세요.');
   return false;
 }
-function hush(){stopFlag++;try{tts&&tts.stop()}catch(e){}try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
+function hush(){tok++;try{tts&&tts.stop()}catch(e){}try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
+async function say(text){hush();const my=tok;await sleep(120);if(my!==tok)return true;const ok=await speakRaw(text,my);if(ok&&my===tok)snd('');return ok}
 async function playSents(list,ol){
-  hush();const my=stopFlag;const lis=[...ol.children];
+  hush();const my=tok;await sleep(120);const lis=[...ol.children];
   for(let i=0;i<list.length;i++){
-    if(my!==stopFlag)return;
-    lis.forEach(l=>l.classList.remove('now'));lis[i].classList.add('now');lis[i].scrollIntoView({block:'nearest',behavior:'smooth'});
-    await say(list[i]);if(my!==stopFlag)return;
+    if(my!==tok)break;
+    lis.forEach(l=>l.classList.remove('now'));if(lis[i]){lis[i].classList.add('now');lis[i].scrollIntoView({block:'nearest',behavior:'smooth'})}
+    const ok=await speakRaw(list[i],my);if(my!==tok||!ok)break;
     if(i<list.length-1)await sleep(S.gap*1000);
   }
-  lis.forEach(l=>l.classList.remove('now'));
+  if(my===tok)lis.forEach(l=>l.classList.remove('now'));
 }
 
 // speech in
@@ -287,13 +297,13 @@ $('#m3make').onclick=async()=>{
 };
 $('#m3play').onclick=()=>playSents(m3ans,$('#m3s'));$('#m3stop').onclick=hush;
 
-$('#sndtest').onclick=async()=>{snd('재생 중… 들리면 정상이에요.');const ok=await say('Hello! This is a sound test. Good luck on your OPIc test.');if(ok)snd('소리 테스트 완료. 안 들렸다면 미디어 볼륨을 확인해 주세요.')};
+$('#sndtest').onclick=async()=>{const ok=await say('Hello! This is a sound test. Good luck on your OPIc test.');if(ok)snd('소리 테스트 완료. 안 들렸다면 미디어 볼륨을 확인해 주세요.')};
 // boot
 Promise.resolve(JSON.parse(document.getElementById('data').textContent)).then(d=>{D=d;m2fillT();$('#capnote').textContent='질문과 답변은 영어 음성으로 나와요. 이어폰을 끼고 연습하세요.'}).catch(()=>{$('#capnote').textContent='문제 데이터를 불러오지 못했어요. 새로고침해 주세요.'});
 (()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(SR){let r=null,fin=null,stopRes=null;
-    dict={start(){return new Promise((res,rej)=>{try{r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=false;
+    dict={start(){return new Promise((res,rej)=>{try{r=new SR();r.lang='en-US';r.continuous=false;r.interimResults=false;
       r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal&&fin)fin({text:e.results[i][0].transcript.trim()})};
       r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')rej({code:'not_granted'})};
       r.onend=()=>{if(stopRes){stopRes();stopRes=null}else if(r&&sink&&keep){try{r.start()}catch(_){}}};
