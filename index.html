@@ -70,7 +70,7 @@ input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
 <section id="m1">
  <div id="m1start" class="board">
   <div class="big">15<small> 문항 · 40분</small></div>
-  <p>실제 시험 순서대로 나옵니다. 자기소개, 서베이 콤보 2개, 돌발 콤보, 롤플레이 3문항, 마지막 콤보. 질문은 소리로만 나오고, 다 끝난 뒤에 질문 글자와 모범 답변을 볼 수 있어요.</p>
+  <p>실제 시험 순서대로 나옵니다. 자기소개, 서베이 콤보 2개, 돌발 콤보, 롤플레이 3문항, 마지막 콤보. 질문은 소리로 나오고, 막히면 문항 아래의 "추천 답변 보기"를 펼쳐 참고할 수 있어요.</p>
   <button class="pri" id="m1go" style="width:100%">모의고사 시작</button>
  </div>
  <div id="m1run" class="board hide">
@@ -80,6 +80,7 @@ input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
   <div class="row"><button class="rec" id="m1rec">답변 시작</button><button class="pri" id="m1next">다음 문항</button></div>
   <div class="mine" id="m1live" aria-live="polite"></div>
   <p class="note">권장 답변 길이는 1분~1분 30초예요. 롤플레이는 절대 건너뛰지 마세요.</p>
+  <details id="m1ref"><summary>추천 답변 보기 (참고용)</summary><p class="q" id="m1qt"></p><div class="kw" id="m1kw"></div><div class="row"><button id="m1refplay">추천 답변 듣기</button><button id="m1refstop">정지</button></div><ol class="sents" id="m1rs"></ol></details>
   <button id="m1quit">그만하고 결과 보기</button>
  </div>
  <div id="m1res" class="board hide"></div>
@@ -216,11 +217,13 @@ function m1show(){
   $('#m1kind').textContent=(i===7?'난이도 재조정 후 · ':'')+KIND[it.q.kind];$('#m1ans').textContent='0:00';$('#m1live').textContent='';
   $('#m1rec').textContent='답변 시작';$('#m1rec').classList.remove('on');M1.again=0;$('#m1again').disabled=false;
   $('#m1next').textContent=i===M1.set.length-1?'시험 끝내기':'다음 문항';
+  $('#m1ref').open=false;$('#m1qt').textContent=it.q.en;$('#m1kw').innerHTML=it.q.kw.map(k=>'<span>'+esc(k)+'</span>').join('');$('#m1rs').innerHTML=it.q.ans.map(x=>'<li>'+esc(x)+'</li>').join('');
   say(it.q.en).then(ok=>{if(!ok)$('#m1live').textContent='(소리 대신 글자) '+it.q.en});
 }
 $('#m1go').onclick=()=>{M1={set:buildSet(),i:0,t0:Date.now(),rec:false};$('#m1start').classList.add('hide');$('#m1res').classList.add('hide');$('#m1run').classList.remove('hide');
   clearInterval(tick);tick=setInterval(()=>{const left=2400-(Date.now()-M1.t0)/1000;$('#m1total').textContent=fmt(left);$('#m1total').classList.toggle('warn',left<300);if(M1.rec)$('#m1ans').textContent=fmt((Date.now()-ansT0)/1000)},500);m1show()};
 $('#m1play').onclick=()=>say(M1.set[M1.i].q.en);
+$('#m1refplay').onclick=async()=>{await m1endAns();playSents(M1.set[M1.i].q.ans,$('#m1rs'))};$('#m1refstop').onclick=hush;
 $('#m1again').onclick=()=>{if(M1.again)return;M1.again=1;$('#m1again').disabled=true;say(M1.set[M1.i].q.en)};
 async function m1endAns(){if(!M1.rec)return;M1.rec=false;await stopDict();const it=M1.set[M1.i];it.sec+=(Date.now()-ansT0)/1000;$('#m1rec').textContent='이어서 답변';$('#m1rec').classList.remove('on')}
 $('#m1rec').onclick=()=>{
